@@ -8,8 +8,8 @@ import nibabel as nib
 
 BASE = Path(r"C:\Users\Carlos Vitor\OneDrive\Área de Trabalho\Project IC")
 SAIDA_CSV = BASE / "csv" / "verificacoes"
-TOL_VOXEL = 1e-3  # mm
-TOL_HU = 1.0  # unidades HU
+TOL_VOXEL = 1e-3
+TOL_HU = 1.0
 
 CHECKS_4_3 = ["ok_fatias", "ok_ordem"]
 CHECKS_4_4 = ["ok_dim", "ok_orient", "ok_eixos", "ok_voxel"]
@@ -20,9 +20,7 @@ def agora():
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
-# ---------- localizar as séries de CT ----------
 def listar_series(pasta, recursivo):
-    """{serie_uid: [arquivos]} só de CT, lendo apenas os cabeçalhos."""
     achados = Path(pasta).rglob("*") if recursivo else Path(pasta).glob("*")
     series = {}
     for f in achados:
@@ -38,7 +36,6 @@ def listar_series(pasta, recursivo):
 
 
 def casos_dicom(i):
-    """dicom-0 a dicom-3: usa o dicom_series.csv que você já gerou."""
     tabela = pd.read_csv(
         BASE / "csv" / f"dicom-{i}" / "dicom_series.csv", dtype={"paciente": str}
     )
@@ -55,7 +52,6 @@ def casos_dicom(i):
 
 
 def casos_dataset():
-    """dataset: train/val/test + UID do estudo, séries descobertas pelo cabeçalho."""
     summary = pd.read_csv(BASE / "csv" / "dataset" / "summary.csv", dtype={"name": str})
     raiz = BASE / "DICOM" / "dataset" / "dataset"
     for _, s in summary.iterrows():
@@ -76,7 +72,6 @@ def todos_os_casos():
     yield from casos_dataset()
 
 
-# ---------- o que o NIfTI deveria ter (lado DICOM) ----------
 def ler_dicom(arquivos):
     cabs = [(f, pydicom.dcmread(f, stop_before_pixels=True)) for f in arquivos]
 
@@ -93,7 +88,6 @@ def ler_dicom(arquivos):
     spacings = {tuple(float(x) for x in d.PixelSpacing) for _, d in cabs}
     dy, dx = next(iter(spacings))
 
-    # lê os pixels fatia a fatia e guarda só as estatísticas
     meio = len(cabs) // 2
     medias, mins, maxs = [], [], []
     for k, (f, _) in enumerate(cabs):
@@ -129,7 +123,6 @@ def achar_nifti(pasta_nii, prefixo, serie_num):
     return [a for a in pasta_nii.glob("*.nii.gz") if padrao.fullmatch(a.name)]
 
 
-# ---------- as checagens (lado NIfTI) ----------
 def verificar(arq, esp):
     linha = {
         "arquivo": arq.name,
@@ -145,7 +138,6 @@ def verificar(arq, esp):
     zooms = img.header.get_zooms()[:3]
     orient = "".join(nib.aff2axcodes(img.affine))
 
-    # 4.3 cortes agrupados corretamente
     linha["ok_fatias"] = vol.ndim == 3 and vol.shape[2] == esp["n_fatias"]
     linha["ordem_invertida"] = False
     if linha["ok_fatias"]:
@@ -157,11 +149,10 @@ def verificar(arq, esp):
         linha["ordem_invertida"] = bool(inversa and not mesma)
     else:
         linha["ok_ordem"] = False
-    linha["ok_uniforme"] = bool(  # aviso sobre o DICOM de origem, fora do ok_4_3
+    linha["ok_uniforme"] = bool(
         esp["spacings_distintos"] == 1 and esp["dz_desvio"] < 1e-2
     )
 
-    # 4.4 dimensões, orientação e espaçamento
     linha["ok_dim"] = bool(vol.shape[:2] == (esp["colunas"], esp["linhas"]))
     linha["ok_voxel"] = bool(np.allclose(zooms, esp["voxel"], atol=TOL_VOXEL))
     linha["orientacao"] = orient
@@ -171,7 +162,6 @@ def verificar(arq, esp):
     eixos_nii = np.abs(img.affine[:3, :3]).argmax(axis=0)
     linha["ok_eixos"] = bool((eixos_nii == esp["eixos"]).all())
 
-    # 4.5 HU preservados
     linha["ok_hu"] = bool(
         abs(vol.min() - esp["hu_min"]) <= TOL_HU
         and abs(vol.max() - esp["hu_max"]) <= TOL_HU
@@ -204,7 +194,6 @@ def verificar(arq, esp):
     return linha
 
 
-# ---------- laço principal ----------
 inicio = datetime.now()
 resultados = []
 
@@ -233,7 +222,7 @@ for n, caso in enumerate(todos_os_casos(), start=1):
         )
         continue
 
-    for arq in arqs:  # verifica TODOS os NIfTI da série
+    for arq in arqs:
         resultados.append(
             {
                 **base,
@@ -243,7 +232,6 @@ for n, caso in enumerate(todos_os_casos(), start=1):
             }
         )
 
-# ---------- salvar e resumir ----------
 df = pd.DataFrame(resultados)
 SAIDA_CSV.mkdir(parents=True, exist_ok=True)
 caminho = SAIDA_CSV / f"verificacao_{inicio:%Y%m%d_%H%M%S}.csv"
